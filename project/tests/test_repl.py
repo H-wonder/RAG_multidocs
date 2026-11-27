@@ -67,15 +67,15 @@ def test_repl_bare_q_alias_quits(tmp_path):
 
 
 def test_repl_prompt_marks_ansi_as_nonprinting(monkeypatch):
-    from rag_multidocs.cli.repl import render as repl_render
+    import rag_multidocs.cli.repl as repl_module
 
-    monkeypatch.setattr(repl_render, "readline", object())
+    monkeypatch.setattr(repl_module, "readline", object())
     monkeypatch.setattr(
-        repl_render, "color",
+        repl_module, "_color",
         lambda text, code: f"\033[{code}m{text}\033[0m",
     )
 
-    prompt = repl_render.input_prompt("rag> ", "1;32")
+    prompt = repl_module._input_prompt("rag> ", "1;32")
 
     assert prompt.startswith("\001")
     assert prompt.endswith("\002")
