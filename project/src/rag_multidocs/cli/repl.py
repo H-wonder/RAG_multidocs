@@ -108,11 +108,15 @@ def _input_prompt(text: str, code: str) -> str:
     return prompt
 
 
-def _print_hits(hits: list[dict], snippet_chars: int = 120) -> None:
+def _print_hits(
+    hits: list[dict],
+    snippet_chars: int = 120,
+    start_rank: int = 1,
+) -> None:
     if not hits:
         print("no hits")
         return
-    for rank, hit in enumerate(hits, start=1):
+    for rank, hit in enumerate(hits, start=start_rank):
         section = f"  §{hit['section_path']}" if hit.get("section_path") else ""
         print(
             f"[{rank}] {hit['score']:.4f}  {hit['source']}"
@@ -120,6 +124,35 @@ def _print_hits(hits: list[dict], snippet_chars: int = 120) -> None:
         )
         snippet = (hit.get("text") or "").replace("\n", " ")
         print(f"    {snippet[:snippet_chars]}")
+
+
+PAGE_SIZE = 10
+
+
+def _print_hits_paged(hits: list[dict], page_size: int = PAGE_SIZE) -> None:
+    """命中分页：交互式且超过一页时才翻页，否则一次性打印。
+
+    非交互（stdout 非 TTY，例如测试/管道）时保持原有的一次性输出，
+    不阻塞在 ``input`` 上。
+    """
+    if not sys.stdout.isatty() or len(hits) <= page_size:
+        _print_hits(hits)
+        return
+    total = len(hits)
+    shown = 0
+    for start in range(0, total, page_size):
+        end = min(start + page_size, total)
+        _print_hits(hits[start:end], start_rank=start + 1)
+        shown = end
+        if end < total:
+            print(f"—— 共 {total} 条，已显示 {shown} 条，回车看下一页（q 退出）——")
+            try:
+                reply = input().strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return
+            if reply.lower() in ("q", "quit"):
+                return
 
 
 class Session:
@@ -233,7 +266,7 @@ class Session:
             return
         self._last_query = query
         self._last_hits = hits
-        _print_hits(hits)
+        _print_hits_paged(hits)
 
     def cmd_ask(self, args: list[str]) -> None:
         query = " ".join(args).strip()
@@ -379,7 +412,7 @@ class Session:
             return
         if self._last_query:
             print(f"上次查询：{self._last_query}")
-        _print_hits(self._last_hits)
+        _print_hits_paged(self._last_hits)
 
     def cmd_history(self, args: list[str]) -> None:
         if readline is None:

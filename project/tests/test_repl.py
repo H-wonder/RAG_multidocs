@@ -250,3 +250,32 @@ def test_repl_chunks_list_and_show(tmp_path, capsys):
     session.dispatch(f"/chunks show {chunk_id}")
     out = capsys.readouterr().out
     assert "检索增强生成" in out
+
+
+def _many_hits(count=15):
+    return [
+        {"source": f"doc{i}.txt", "score": 1.0, "page": 0, "text": f"文本{i}"}
+        for i in range(count)
+    ]
+
+
+def test_repl_pagination_non_tty_prints_all(tmp_path, capsys):
+    session = Session(str(_config(tmp_path)))
+    session._last_hits = _many_hits()
+    session.dispatch("/last")
+    out = capsys.readouterr().out
+    assert "doc14.txt" in out
+    assert "看下一页" not in out  # 非 tty 不分页，一次性打印
+
+
+def test_repl_pagination_paged(tmp_path, capsys, monkeypatch):
+    session = Session(str(_config(tmp_path)))
+    session._last_hits = _many_hits()
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    answers = iter([""])  # 第一页后回车继续
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    session.dispatch("/last")
+    out = capsys.readouterr().out
+    assert "共 15 条" in out
+    assert "看下一页" in out
+    assert "doc14.txt" in out  # 翻到第二页能看到第 15 条

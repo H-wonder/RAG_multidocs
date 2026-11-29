@@ -778,6 +778,71 @@ def cmd_repl(args: argparse.Namespace) -> int:
     return run_repl(args.config)
 
 
+def _completion_spec(parser: argparse.ArgumentParser) -> tuple[list[str], list[str]]:
+    """从 parser 提取子命令名与所有选项串（含嵌套子命令），供补全脚本使用。"""
+    commands: list[str] = []
+    opts: set[str] = {"--help"}
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for name, sub in action.choices.items():
+                commands.append(name)
+                for sub_action in sub._actions:
+                    opts.update(sub_action.option_strings)
+                    if isinstance(sub_action, argparse._SubParsersAction):
+                        opts.update(sub_action.choices.keys())
+    return sorted(commands), sorted(opts)
+
+
+def _bash_completion(commands: list[str], opts: list[str]) -> str:
+    names = " ".join(commands)
+    flags = " ".join(opts)
+    return "\n".join([
+        "_rag_cli() {",
+        '    local cur sub=""',
+        '    cur="${COMP_WORDS[COMP_CWORD]}"',
+        "    local i",
+        "    for ((i=1; i<COMP_CWORD; i++)); do",
+        '        case "${COMP_WORDS[i]}" in -*) continue;; *) sub="${COMP_WORDS[i]}"; break;; esac',
+        "    done",
+        '    if [[ -z "$sub" ]]; then',
+        f'        COMPREPLY=( $(compgen -W "{names}" -- "$cur") )',
+        "    else",
+        f'        COMPREPLY=( $(compgen -W "{flags}" -- "$cur") )',
+        "    fi",
+        "}",
+        "complete -F _rag_cli rag-cli rag",
+        "",
+    ])
+
+
+def _zsh_completion(commands: list[str], opts: list[str]) -> str:
+    names = " ".join(commands)
+    return "\n".join([
+        "#compdef rag-cli rag",
+        "_rag_cli() {",
+        "    local -a commands",
+        f"    commands=( {names} )",
+        "    if (( CURRENT == 2 )); then",
+        "        _describe 'command' commands",
+        "    fi",
+        "}",
+        "_rag_cli \"$@\"",
+        "",
+    ])
+
+
+def cmd_completion(args: argparse.Namespace) -> int:
+    commands, opts = _completion_spec(build_parser())
+    if args.shell == "bash":
+        print(_bash_completion(commands, opts), end="")
+    elif args.shell == "zsh":
+        print(_zsh_completion(commands, opts), end="")
+    else:
+        print(f"[CONFIG_ERROR] 未知 shell: {args.shell}（可选 bash/zsh）", file=sys.stderr)
+        return 2
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rag-cli",
@@ -1019,6 +1084,10 @@ def build_parser() -> argparse.ArgumentParser:
     repl = sub.add_parser("repl", help="进入交互模式（等同直接运行 rag-cli）")
     add_config(repl)
     repl.set_defaults(func=cmd_repl)
+
+    completion = sub.add_parser("completion", help="输出 bash/zsh 补全脚本")
+    completion.add_argument("shell", choices=["bash", "zsh"], help="目标 shell")
+    completion.set_defaults(func=cmd_completion)
 
     return parser
 
