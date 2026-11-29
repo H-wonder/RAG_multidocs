@@ -192,6 +192,7 @@ class IngestService:
         paths,
         options=None,
         progress: Callable[[int, int, str], None] | None = None,
+        page_progress: Callable[[dict], None] | None = None,
     ):
         """Dispatch each distinct file through the existing single-input publication path."""
         if isinstance(paths, (str, Path)):
@@ -235,7 +236,7 @@ class IngestService:
             try:
                 if not file.is_file():
                     raise ValueError("不是普通文件，或文件在导入前已移除")
-                result = self._ingest_one(name, str(file), file_options)
+                result = self._ingest_one(name, str(file), file_options, page_progress=page_progress)
             except Exception as exc:
                 entry["status"] = "failed"
                 entry["issues"] = [ConnectorIssue(
@@ -259,16 +260,17 @@ class IngestService:
         path,
         options=None,
         progress: Callable[[int, int, str], None] | None = None,
+        page_progress: Callable[[dict], None] | None = None,
     ):
         if connector_name == "auto":
-            return self.ingest_many(connector_name, path, options, progress=progress)
+            return self.ingest_many(connector_name, path, options, progress=progress, page_progress=page_progress)
         if isinstance(path, (list, tuple)):
             if len(path) != 1:
-                return self.ingest_many(connector_name, path, options, progress=progress)
+                return self.ingest_many(connector_name, path, options, progress=progress, page_progress=page_progress)
             path = path[0]
-        return self._ingest_one(connector_name, path, options)
+        return self._ingest_one(connector_name, path, options, page_progress=page_progress)
 
-    def _ingest_one(self, connector_name, path, options=None):
+    def _ingest_one(self, connector_name, path, options=None, *, page_progress=None):
         options = dict(options or {})
         report = IngestReport(connector_name, path)
         # A source cache is optional; unavailable files still go through the Connector
@@ -335,7 +337,11 @@ class IngestService:
             if cached:
                 report.documents = cached
                 return report
-        result = self.registry.load(connector_name, ConnectorConfig(connector_name, path, options))
+        result = self.registry.load(
+            connector_name,
+            ConnectorConfig(connector_name, path, options),
+            progress=page_progress,
+        )
         report.issues.extend(result.issues)
         for document in result.documents:
             try:

@@ -105,7 +105,13 @@ class ConnectorRegistry:
                 return info
         return None
 
-    def _load_plugin(self, info: PluginInfo, config: ConnectorConfig) -> ConnectorResult:
+    def _load_plugin(
+        self,
+        info: PluginInfo,
+        config: ConnectorConfig,
+        *,
+        progress=None,
+    ) -> ConnectorResult:
         if not info.enabled:
             return ConnectorResult(
                 issues=[ConnectorIssue("CONNECTOR_DISABLED", f"{info.name} 已禁用")]
@@ -121,7 +127,12 @@ class ConnectorRegistry:
                 config.path,
             )])
         try:
-            raw = load_entry(info)(config.as_dict(), copy.deepcopy(self.context))
+            # 回调函数不能放进 deepcopy（闭包/线程对象深拷贝会出问题），
+            # 因此先把公共上下文深拷贝，再把 progress 回调挂到副本上。
+            context = copy.deepcopy(self.context)
+            if progress is not None:
+                context["_progress"] = progress
+            raw = load_entry(info)(config.as_dict(), context)
             return self._normalize(raw)
         except ConnectorError as exc:
             return ConnectorResult(issues=[ConnectorIssue(exc.code, exc.message, exc.source)])
@@ -163,7 +174,7 @@ class ConnectorRegistry:
 
     # ---------------------------------------------------------------- load
 
-    def load(self, name: str, config: ConnectorConfig) -> ConnectorResult:
+    def load(self, name: str, config: ConnectorConfig, *, progress=None) -> ConnectorResult:
         all_plugins = self.plugin_infos()
         plugin_matches = [i for i in all_plugins if i.name == name]
         if len(plugin_matches) > 1 or (plugin_matches and name in self._builtins):
@@ -195,7 +206,7 @@ class ConnectorRegistry:
                     )
                 ]
             )
-        return self._load_plugin(info, config)
+        return self._load_plugin(info, config, progress=progress)
 
 
 __all__ = ["ConnectorRegistry", "PluginInfo"]

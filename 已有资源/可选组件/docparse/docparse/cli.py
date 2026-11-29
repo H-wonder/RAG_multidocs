@@ -14,6 +14,11 @@ from .config import BASE_URL, MODEL, ParseOptions
 from .pipeline import Parser
 
 
+def _emit_progress(event: dict) -> None:
+    """逐页进度事件：一行 JSON 写到 stdout，供上层子进程调用者流式读取。"""
+    print("DOCPARSE_EVENT " + json.dumps(event, ensure_ascii=False), flush=True)
+
+
 def cmd_doctor(_: argparse.Namespace) -> int:
     print(f"docparse {__version__}")
     print(f"backend : {BASE_URL}")
@@ -65,7 +70,10 @@ def cmd_parse(args: argparse.Namespace) -> int:
             continue
         t0 = time.perf_counter()
         try:
-            doc = parser.parse(path)
+            doc = parser.parse(
+                path,
+                progress=_emit_progress if args.progress else None,
+            )
         except Exception as exc:
             print(f"FAIL {path}: {exc}", file=sys.stderr)
             failures += 1
@@ -152,6 +160,8 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--format", default="md,json",
                    help="comma-separated outputs: md,json,html,txt (default md,json)")
     q.add_argument("--markdown-only", action="store_true", help=argparse.SUPPRESS)
+    q.add_argument("--progress", action="store_true",
+                   help="逐页进度事件写到 stdout（DOCPARSE_EVENT 行）")
     q.set_defaults(fn=cmd_parse)
 
     e = sub.add_parser("eval", help="score parse output against reference Markdown")

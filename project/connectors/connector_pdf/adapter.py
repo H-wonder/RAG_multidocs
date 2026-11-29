@@ -15,10 +15,11 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 try:
     from rag_multidocs.contracts import (
@@ -131,6 +132,7 @@ class DocparseConnector:
         outdir: str | Path,
         *,
         mode: str | None = None,
+        progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> tuple[Document, dict[str, Any]]:
         """同步解析一个文件，返回 (Document, 原始 IR)。
 
@@ -166,6 +168,8 @@ class DocparseConnector:
             mode or self.options.mode,
             *self.options.extra_args,
         ]
+        if progress is not None:
+            command.append("--progress")
         env = {
             **os.environ,
             "PYTHONPATH": self.options.repo,
@@ -174,25 +178,62 @@ class DocparseConnector:
         }
         started = time.time()
         try:
-            process = subprocess.run(
+            process = subprocess.Popen(
                 command,
                 cwd=self.options.repo,
                 env=env,
-                capture_output=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
                 text=True,
-                timeout=self.options.timeout_s,
             )
         except FileNotFoundError as exc:
             raise DocparseUnavailable("解析解释器不可用，请用 DOCPARSE_PYTHON 指向已有文档环境的 Python") from exc
+
+        stderr_tail: list[str] = []
+
+        def _drain_stderr() -> None:
+            if process.stderr is not None:
+                for line in process.stderr:
+                    stderr_tail.append(line)
+
+        def _read_stdout() -> None:
+            # 始终排空 stdout，避免管道缓冲区写满导致 docparse 卡住；
+            # 只在传了 progress 时解析逐页进度事件。
+            if process.stdout is not None:
+                for line in process.stdout:
+                    line = line.rstrip("\n")
+                    if progress is not None and line.startswith("DOCPARSE_EVENT "):
+                        try:
+                            progress(json.loads(line[len("DOCPARSE_EVENT "):]))
+                        except Exception:
+                            pass
+
+        threading.Thread(target=_drain_stderr, daemon=True).start()
+        threading.Thread(target=_read_stdout, daemon=True).start()
+
+        try:
+            returncode = process.wait(timeout=self.options.timeout_s)
         except subprocess.TimeoutExpired as exc:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
             raise DocparseError(
                 f"docparse 超过 {self.options.timeout_s}s 未完成"
             ) from exc
+        except KeyboardInterrupt:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+            raise
 
-        tail = ((process.stdout or "")[-800:] + (process.stderr or "")[-800:]).strip()
-        if process.returncode != 0:
+        tail = "".join(stderr_tail)[-800:].strip()
+        if returncode != 0:
             raise DocparseError(
-                f"docparse 退出码 {process.returncode}: {tail[-300:]}"
+                f"docparse 退出码 {returncode}: {tail[-300:]}"
             )
 
         json_files = sorted(out.glob("*.json"))
@@ -236,7 +277,12 @@ class PdfConnector:
     def __init__(self, options: DocparseOptions | None = None):
         self.engine = DocparseConnector(options)
 
-    def load(self, config: ConnectorConfig) -> ConnectorResult:
+    def load(
+        self,
+        config: ConnectorConfig,
+        *,
+        progress: Callable[[dict[str, Any]], None] | None = None,
+    ) -> ConnectorResult:
         root = Path(config.path)
         if not root.exists():
             return ConnectorResult(
@@ -271,7 +317,9 @@ class PdfConnector:
             source = path.name if root.is_file() else path.relative_to(root).as_posix()
             try:
                 with tempfile.TemporaryDirectory(prefix="rag_multidocs_parse_") as outdir:
-                    document, ir = self.engine.parse(path, outdir, mode=config.options.get("mode"))
+                    document, ir = self.engine.parse(
+                        path, outdir, mode=config.options.get("mode"), progress=progress
+                    )
             except DocparseUnavailable as exc:
                 issues.append(ConnectorIssue("CONNECTOR_UNAVAILABLE", str(exc), str(path)))
                 continue
@@ -342,7 +390,8 @@ def load(payload: dict[str, Any], context: dict[str, Any] | None = None) -> Conn
         path=str(raw_path),
         options=options,
     )
-    return connector.load(config)
+    progress = (context or {}).get("_progress")
+    return connector.load(config, progress=progress)
 
 
 __all__ = [

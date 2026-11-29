@@ -219,7 +219,22 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         if total > 1:
             print(f"[{index}/{total}] {source}", file=sys.stderr)
 
-    report = runtime.ingest.ingest(args.source, args.path, options, progress=_progress)
+    def _page_progress(event: dict) -> None:
+        if event.get("event") != "page_done":
+            return
+        page = event.get("page", 0)
+        total = event.get("total", 0)
+        mode = event.get("mode", "")
+        label = "OCR" if mode == "ocr" else (mode or "text")
+        if total:
+            print(f"    第 {page}/{total} 页（{label}）", file=sys.stderr)
+        else:
+            print(f"    第 {page} 页（{label}）", file=sys.stderr)
+
+    report = runtime.ingest.ingest(
+        args.source, args.path, options,
+        progress=_progress, page_progress=_page_progress,
+    )
     if args.json:
         print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
     else:

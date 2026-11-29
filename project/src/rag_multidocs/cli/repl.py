@@ -272,7 +272,27 @@ class Session:
         except SystemExit:
             return
         options = {"mode": values.mode} if values.mode else {}
-        report = self.runtime.ingest.ingest(values.source, values.paths, options)
+
+        def _progress(index: int, total: int, source: str) -> None:
+            if total > 1:
+                print(f"[{index}/{total}] {source}", file=sys.stderr)
+
+        def _page_progress(event: dict) -> None:
+            if event.get("event") != "page_done":
+                return
+            page = event.get("page", 0)
+            total = event.get("total", 0)
+            mode = event.get("mode", "")
+            label = "OCR" if mode == "ocr" else (mode or "text")
+            if total:
+                print(f"    第 {page}/{total} 页（{label}）", file=sys.stderr)
+            else:
+                print(f"    第 {page} 页（{label}）", file=sys.stderr)
+
+        report = self.runtime.ingest.ingest(
+            values.source, values.paths, options,
+            progress=_progress, page_progress=_page_progress,
+        )
         print_ingest_report(report, self.runtime.backend)
 
     def cmd_docs(self, args: list[str]) -> None:
