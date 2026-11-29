@@ -14,6 +14,7 @@ dev = [
     "pytest>=8.0",
     "ruff>=0.6",
     "Pillow>=9.0",
+    "PyMuPDF>=1.23",
 ]
 milvus = [
     "pymilvus>=2.5",

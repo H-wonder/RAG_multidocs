@@ -135,7 +135,7 @@ class RAGCore:
         if self.chat is None and self.chat_factory:
             try:
                 self.chat = self.chat_factory()
-            except Exception:
+            except Exception as exc:
                 return {
                     **common,
                     "answer": "回答Provider初始化失败。",
@@ -144,7 +144,7 @@ class RAGCore:
                     "used_llm": False,
                     "model_calls": 0,
                     "warnings": common["warnings"]
-                    + [{"code": "LLM_INIT_ERROR", "message": "Provider初始化失败"}],
+                    + [{"code": "LLM_INIT_ERROR", "message": str(exc)}],
                 }
         if self.chat is None:
             return {

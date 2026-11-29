@@ -44,6 +44,12 @@ from ..providers import (
 )
 from ..connectors.registry import ConnectorRegistry
 from ..retrieval import SearchService
+from .cite import cmd_cite
+from .color import highlight, query_terms
+from .config_cmd import cmd_config_profiles, cmd_config_show, cmd_config_validate
+from .doctor import cmd_doctor
+from .errors import classify_error
+from .model_test import cmd_models_test
 from .wizard import run_setup
 
 
@@ -208,11 +214,42 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     if runtime.warning:
         print(f"[WARN] {runtime.warning}", file=sys.stderr)
     options = {"mode": args.mode} if args.mode else {}
-    report = runtime.ingest.ingest(args.source, args.path, options)
+
+    def _progress(index: int, total: int, source: str) -> None:
+        # 单文件不刷进度；目录导入显示 [i/N]
+        if total > 1:
+            print(f"[{index}/{total}] {source}", file=sys.stderr)
+
+    def _page_progress(event: dict) -> None:
+        # docparse 逐页进度事件；只在 page_done 时刷一行
+        if event.get("event") != "page_done":
+            return
+        page = event.get("page", 0)
+        total = event.get("total", 0)
+        mode = event.get("mode", "")
+        label = "OCR" if mode == "ocr" else (mode or "text")
+        if total:
+            print(f"    第 {page}/{total} 页（{label}）", file=sys.stderr)
+        else:
+            print(f"    第 {page} 页（{label}）", file=sys.stderr)
+
+    report = runtime.ingest.ingest(
+        args.source, args.path, options,
+        progress=_progress, page_progress=_page_progress,
+    )
     if args.json:
         print(json.dumps(report.as_dict(), ensure_ascii=False, indent=2))
     else:
         print_ingest_report(report, runtime.backend)
+
+    if getattr(args, "strict", False):
+        has_issues = bool(getattr(report, "input_issues", None))
+        if hasattr(report, "files"):
+            has_issues = has_issues or any(row.get("issues") for row in report.files)
+        elif getattr(report, "issues", None):
+            has_issues = True
+        if has_issues:
+            return 1
     return 0 if report.ok else 2
 
 
@@ -237,7 +274,8 @@ def cmd_search(args: argparse.Namespace) -> int:
             f" p{hit.get('page', 0)}{section}"
         )
         snippet = (hit.get("text") or "").replace("\n", " ")
-        print(f"    {snippet[:120]}")
+        snippet = highlight(snippet[:120], query_terms(args.query))
+        print(f"    {snippet}")
     return 0
 
 
@@ -261,6 +299,72 @@ def print_documents(docs) -> None:
     print(f"{'source':40} {'chunks':>6} {'pages':>6}  doc_id")
     for doc in docs:
         print(f"{doc['source']:40} {doc['chunks']:6} {doc.get('pages', '-'):>6}  {doc['doc_id']}")
+
+
+def cmd_docs_show(args: argparse.Namespace) -> int:
+    settings = Settings.load(args.config)
+    runtime = build_runtime(settings)
+    if runtime.warning:
+        print(f"[WARN] {runtime.warning}", file=sys.stderr)
+    for doc in runtime.index.list_docs():
+        if doc["doc_id"] == args.doc_id:
+            if args.json:
+                print(json.dumps(doc, ensure_ascii=False, indent=2))
+            else:
+                print(f"doc_id: {doc['doc_id']}")
+                print(f"source: {doc['source']}")
+                print(f"chunks: {doc['chunks']}")
+                print(f"pages:  {doc.get('pages', '-')}")
+            return 0
+    print(f"[DOC_NOT_FOUND] 未找到文档: {args.doc_id}", file=sys.stderr)
+    return 2
+
+
+def cmd_chunks_list(args: argparse.Namespace) -> int:
+    settings = Settings.load(args.config)
+    runtime = build_runtime(settings)
+    if runtime.warning:
+        print(f"[WARN] {runtime.warning}", file=sys.stderr)
+    chunks = runtime.index.list_chunks(doc_id=args.doc_id, page=args.page)
+    if args.json:
+        print(json.dumps(chunks, ensure_ascii=False, indent=2))
+        return 0
+    if not chunks:
+        print("no chunks")
+        return 0
+    for chunk in chunks:
+        section = f" §{chunk.get('section_path')}" if chunk.get("section_path") else ""
+        snippet = (chunk.get("text") or "").replace("\n", " ")[:80]
+        print(
+            f"{chunk['id']}  p{chunk.get('page', 0)}"
+            f"  {chunk.get('content_type', 'text')}{section}"
+        )
+        print(f"    {snippet}")
+    return 0
+
+
+def cmd_chunks_show(args: argparse.Namespace) -> int:
+    settings = Settings.load(args.config)
+    runtime = build_runtime(settings)
+    if runtime.warning:
+        print(f"[WARN] {runtime.warning}", file=sys.stderr)
+    chunk = runtime.index.get_chunk(args.chunk_id)
+    if chunk is None:
+        print(f"[CHUNK_NOT_FOUND] 未找到 chunk: {args.chunk_id}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(chunk, ensure_ascii=False, indent=2))
+        return 0
+    for key in (
+        "id", "doc_id", "source", "index", "content_type",
+        "section_path", "page", "page_end", "bbox",
+    ):
+        value = chunk.get(key)
+        if value not in ("", None, 0):
+            print(f"{key}: {value}")
+    print("text:")
+    print(chunk.get("text", ""))
+    return 0
 
 
 def cmd_connectors_list(args: argparse.Namespace) -> int:
@@ -392,6 +496,16 @@ def cmd_ask(args: argparse.Namespace) -> int:
         print_answer(result, _print_hits)
         if trace is not None:
             print_trace(trace, file=sys.stderr)
+
+    if result["status"] == "generation_failed":
+        for warning in result.get("warnings", []):
+            if not isinstance(warning, dict):
+                continue
+            if warning.get("code") in ("LLM_INIT_ERROR", "LLM_ERROR") and warning.get("message"):
+                _, hint = classify_error(RuntimeError(warning["message"]))
+                if hint:
+                    print(f"建议: {hint}", file=sys.stderr)
+                break
     return 2 if result["status"] in {"generation_failed", "retrieval_failed"} else 0
 
 
@@ -667,6 +781,71 @@ def cmd_repl(args: argparse.Namespace) -> int:
     return run_repl(args.config)
 
 
+def _completion_spec(parser: argparse.ArgumentParser) -> tuple[list[str], list[str]]:
+    """从 parser 提取子命令名与所有选项串（含嵌套子命令），供补全脚本使用。"""
+    commands: list[str] = []
+    opts: set[str] = {"--help"}
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            for name, sub in action.choices.items():
+                commands.append(name)
+                for sub_action in sub._actions:
+                    opts.update(sub_action.option_strings)
+                    if isinstance(sub_action, argparse._SubParsersAction):
+                        opts.update(sub_action.choices.keys())
+    return sorted(commands), sorted(opts)
+
+
+def _bash_completion(commands: list[str], opts: list[str]) -> str:
+    names = " ".join(commands)
+    flags = " ".join(opts)
+    return "\n".join([
+        "_rag_cli() {",
+        '    local cur sub=""',
+        '    cur="${COMP_WORDS[COMP_CWORD]}"',
+        "    local i",
+        "    for ((i=1; i<COMP_CWORD; i++)); do",
+        '        case "${COMP_WORDS[i]}" in -*) continue;; *) sub="${COMP_WORDS[i]}"; break;; esac',
+        "    done",
+        '    if [[ -z "$sub" ]]; then',
+        f'        COMPREPLY=( $(compgen -W "{names}" -- "$cur") )',
+        "    else",
+        f'        COMPREPLY=( $(compgen -W "{flags}" -- "$cur") )',
+        "    fi",
+        "}",
+        "complete -F _rag_cli rag-cli rag",
+        "",
+    ])
+
+
+def _zsh_completion(commands: list[str], opts: list[str]) -> str:
+    names = " ".join(commands)
+    return "\n".join([
+        "#compdef rag-cli rag",
+        "_rag_cli() {",
+        "    local -a commands",
+        f"    commands=( {names} )",
+        "    if (( CURRENT == 2 )); then",
+        "        _describe 'command' commands",
+        "    fi",
+        "}",
+        "_rag_cli \"$@\"",
+        "",
+    ])
+
+
+def cmd_completion(args: argparse.Namespace) -> int:
+    commands, opts = _completion_spec(build_parser())
+    if args.shell == "bash":
+        print(_bash_completion(commands, opts), end="")
+    elif args.shell == "zsh":
+        print(_zsh_completion(commands, opts), end="")
+    else:
+        print(f"[CONFIG_ERROR] 未知 shell: {args.shell}（可选 bash/zsh）", file=sys.stderr)
+        return 2
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="rag-cli",
@@ -698,6 +877,7 @@ def build_parser() -> argparse.ArgumentParser:
     ingest.add_argument("--path", action="extend", nargs="+", required=True, metavar="PATH",
                         help="文件或目录，可传多个，目录递归扫描；含空格的路径须加引号")
     ingest.add_argument("--mode", choices=["auto", "page", "region"], default=None, help="docparse 解析模式")
+    ingest.add_argument("--strict", action="store_true", help="有错误即返回非 0（默认跳过失败文件继续）")
     ingest.add_argument("--json", action="store_true")
     add_config(ingest)
     ingest.set_defaults(func=cmd_ingest)
@@ -754,12 +934,57 @@ def build_parser() -> argparse.ArgumentParser:
     add_config(models_discover)
     models_discover.set_defaults(func=cmd_models_discover)
 
-    docs = sub.add_parser("docs", help="文档列表")
+    models_test = models_sub.add_parser(
+        "test", help="真实调用一次 provider，验证配置可用"
+    )
+    models_test.add_argument(
+        "--kind", choices=["embedding", "chat"], default=None,
+        help="测哪种；不传则测当前配置的 embedding（+ chat 若已配置）",
+    )
+    models_test.add_argument("--provider", help="覆盖 provider")
+    models_test.add_argument("--model", help="覆盖模型名")
+    models_test.add_argument("--base-url", dest="base_url", help="覆盖 base URL")
+    models_test.add_argument("--dim", type=int, default=None, help="embedding 维度覆盖")
+    models_test.add_argument("--json", action="store_true")
+    add_config(models_test)
+    models_test.set_defaults(func=cmd_models_test)
+
+    docs = sub.add_parser("docs", help="文档列表与详情")
     docs_sub = docs.add_subparsers(dest="docs_command", required=True)
     docs_list = docs_sub.add_parser("list")
     docs_list.add_argument("--json", action="store_true")
     add_config(docs_list)
     docs_list.set_defaults(func=cmd_docs)
+
+    docs_show = docs_sub.add_parser("show", help="查看文档详情")
+    docs_show.add_argument("doc_id", help="文档 id")
+    docs_show.add_argument("--json", action="store_true")
+    add_config(docs_show)
+    docs_show.set_defaults(func=cmd_docs_show)
+
+    chunks = sub.add_parser("chunks", help="浏览 chunk 内容")
+    chunks_sub = chunks.add_subparsers(dest="chunks_command", required=True)
+
+    chunks_list = chunks_sub.add_parser("list", help="列出某文档的 chunk")
+    chunks_list.add_argument("--doc-id", help="按文档过滤")
+    chunks_list.add_argument("--page", type=int, default=None, help="按页过滤")
+    chunks_list.add_argument("--json", action="store_true")
+    add_config(chunks_list)
+    chunks_list.set_defaults(func=cmd_chunks_list)
+
+    chunks_show = chunks_sub.add_parser("show", help="查看单个 chunk")
+    chunks_show.add_argument("chunk_id", help="chunk id")
+    chunks_show.add_argument("--json", action="store_true")
+    add_config(chunks_show)
+    chunks_show.set_defaults(func=cmd_chunks_show)
+
+    cite = sub.add_parser("cite", help="把 PDF 页面的 bbox 区域裁剪成 PNG")
+    cite.add_argument("--source", required=True, help="PDF 文件路径")
+    cite.add_argument("--page", type=int, required=True, help="页码（1 起）")
+    cite.add_argument("--bbox", help="x0,y0,x1,y1（0..1000 归一化坐标）")
+    cite.add_argument("--out", help="输出 PNG 路径（默认临时目录）")
+    cite.add_argument("--open", action="store_true", help="生成后用系统默认程序打开")
+    cite.set_defaults(func=cmd_cite)
 
     connectors = sub.add_parser("connectors", help="Connector 列表与启停")
     connectors_sub = connectors.add_subparsers(dest="connectors_command", required=True)
@@ -778,6 +1003,43 @@ def build_parser() -> argparse.ArgumentParser:
     stats.add_argument("--json", action="store_true")
     add_config(stats)
     stats.set_defaults(func=cmd_stats)
+
+    doctor = sub.add_parser("doctor", help="诊断配置、依赖服务与索引")
+    doctor.add_argument(
+        "--full", action="store_true",
+        help="额外检查 Milvus 集合维度（需连接 Milvus）",
+    )
+    doctor.add_argument("--json", action="store_true")
+    add_config(doctor)
+    doctor.set_defaults(func=cmd_doctor)
+
+    config = sub.add_parser("config", help="查看/校验配置与预设方案")
+    config_sub = config.add_subparsers(dest="config_command", required=True)
+
+    config_show = config_sub.add_parser("show", help="查看当前配置")
+    config_show.add_argument("--json", action="store_true")
+    add_config(config_show)
+    config_show.set_defaults(func=cmd_config_show)
+
+    config_validate = config_sub.add_parser("validate", help="校验配置合法性")
+    config_validate.add_argument("--json", action="store_true")
+    add_config(config_validate)
+    config_validate.set_defaults(func=cmd_config_validate)
+
+    profiles = config_sub.add_parser(
+        "profiles", help="预设方案（offline/local/cloud）"
+    )
+    profiles_sub = profiles.add_subparsers(dest="profiles_command", required=True)
+
+    profiles_list = profiles_sub.add_parser("list", help="列出预设方案")
+    profiles_list.add_argument("--json", action="store_true")
+    add_config(profiles_list)
+    profiles_list.set_defaults(func=cmd_config_profiles)
+
+    profiles_apply = profiles_sub.add_parser("apply", help="应用预设方案")
+    profiles_apply.add_argument("name", help="offline / local / cloud")
+    add_config(profiles_apply)
+    profiles_apply.set_defaults(func=cmd_config_profiles)
 
     keys = sub.add_parser("keys", help="本地 API Key 管理（0600，gitignored）")
     keys_sub = keys.add_subparsers(dest="keys_command", required=True)
@@ -825,6 +1087,10 @@ def build_parser() -> argparse.ArgumentParser:
     repl = sub.add_parser("repl", help="进入交互模式（等同直接运行 rag-cli）")
     add_config(repl)
     repl.set_defaults(func=cmd_repl)
+
+    completion = sub.add_parser("completion", help="输出 bash/zsh 补全脚本")
+    completion.add_argument("shell", choices=["bash", "zsh"], help="目标 shell")
+    completion.set_defaults(func=cmd_completion)
 
     return parser
 

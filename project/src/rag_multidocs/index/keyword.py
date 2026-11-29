@@ -354,6 +354,27 @@ class KeywordIndex:
         return sorted(grouped.values(), key=lambda item: item["source"])
 
     @_synchronized
+    def list_chunks(
+        self, doc_id: str | None = None, page: int | None = None
+    ) -> list[dict]:
+        """列出 chunk；可按 doc_id / page 过滤，按 index 排序。"""
+        chunks = []
+        for data in self._visible().values():
+            if doc_id and data.get("doc_id") != doc_id:
+                continue
+            if page is not None and int(data.get("page", 0) or 0) != page:
+                continue
+            chunks.append(data)
+        return sorted(
+            chunks, key=lambda c: (int(c.get("index", 0) or 0), c.get("id", ""))
+        )
+
+    @_synchronized
+    def get_chunk(self, chunk_id: str) -> dict | None:
+        """返回单个 chunk 的完整数据；不存在返回 None。"""
+        return self._visible().get(chunk_id)
+
+    @_synchronized
     def stats(self) -> dict:
         return {
             "backend": self.name,

@@ -11,7 +11,7 @@ import json
 import os
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from ..contracts import ConnectorConfig, ConnectorIssue
 from ..model import Document, normalize_warning
@@ -186,7 +186,14 @@ class IngestService:
         self.allow_partial, self.strict = allow_partial, strict
         self.near_duplicate_policy = near_duplicate_policy
 
-    def ingest_many(self, connector_name, paths, options=None):
+    def ingest_many(
+        self,
+        connector_name,
+        paths,
+        options=None,
+        progress: Callable[[int, int, str], None] | None = None,
+        page_progress: Callable[[dict], None] | None = None,
+    ):
         """Dispatch each distinct file through the existing single-input publication path."""
         if isinstance(paths, (str, Path)):
             paths = [paths]
@@ -199,7 +206,11 @@ class IngestService:
             "CONNECTOR_DISABLED": "支持该后缀的 Connector 均未启用",
             "CONNECTOR_DUPLICATE": "支持该后缀的 Connector 名称冲突",
         }
-        for file, issue in collect_files(paths, report):
+        files = list(collect_files(paths, report))
+        total = len(files)
+        for position, (file, issue) in enumerate(files, start=1):
+            if progress is not None:
+                progress(position, total, str(file))
             name = None if auto else connector_name
             if auto and issue is None:
                 name, code = routes.get(file.suffix.casefold(), (None, "UNSUPPORTED_TYPE"))
@@ -225,7 +236,7 @@ class IngestService:
             try:
                 if not file.is_file():
                     raise ValueError("不是普通文件，或文件在导入前已移除")
-                result = self._ingest_one(name, str(file), file_options)
+                result = self._ingest_one(name, str(file), file_options, page_progress=page_progress)
             except Exception as exc:
                 entry["status"] = "failed"
                 entry["issues"] = [ConnectorIssue(
@@ -243,16 +254,23 @@ class IngestService:
                          chunks=result.chunks, issues=issues)
         return report
 
-    def ingest(self, connector_name, path, options=None):
+    def ingest(
+        self,
+        connector_name,
+        path,
+        options=None,
+        progress: Callable[[int, int, str], None] | None = None,
+        page_progress: Callable[[dict], None] | None = None,
+    ):
         if connector_name == "auto":
-            return self.ingest_many(connector_name, path, options)
+            return self.ingest_many(connector_name, path, options, progress=progress, page_progress=page_progress)
         if isinstance(path, (list, tuple)):
             if len(path) != 1:
-                return self.ingest_many(connector_name, path, options)
+                return self.ingest_many(connector_name, path, options, progress=progress, page_progress=page_progress)
             path = path[0]
-        return self._ingest_one(connector_name, path, options)
+        return self._ingest_one(connector_name, path, options, page_progress=page_progress)
 
-    def _ingest_one(self, connector_name, path, options=None):
+    def _ingest_one(self, connector_name, path, options=None, *, page_progress=None):
         options = dict(options or {})
         report = IngestReport(connector_name, path)
         # A source cache is optional; unavailable files still go through the Connector
@@ -319,7 +337,11 @@ class IngestService:
             if cached:
                 report.documents = cached
                 return report
-        result = self.registry.load(connector_name, ConnectorConfig(connector_name, path, options))
+        result = self.registry.load(
+            connector_name,
+            ConnectorConfig(connector_name, path, options),
+            progress=page_progress,
+        )
         report.issues.extend(result.issues)
         for document in result.documents:
             try:

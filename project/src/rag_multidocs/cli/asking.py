@@ -7,6 +7,7 @@ import sys
 from dataclasses import replace
 
 from ..retrieval.profiles import recommended_policies
+from .color import citation_color, color, highlight_citations
 
 
 def configured_policy(settings, *, top_k=None):
@@ -112,13 +113,14 @@ def print_trace(trace, *, file=None):
 def print_answer(result, print_hits):
     print(f"状态 {result['status']}")
     if result["answer"]:
-        print(result["answer"])
+        print(highlight_citations(result["answer"]))
     for citation in result["citations"]:
         location = citation.get("location") or {}
         worksheet = f" 工作表 {location['worksheet']}" if location.get("worksheet") else ""
         section = f" §{citation['section_path']}" if citation.get("section_path") else ""
         page = f" p{citation['page']}" if citation.get("page") else ""
-        print(f"[{citation['index']}] {citation['source']}{page}{section}{worksheet}")
+        marker = color(f"[{citation['index']}]", citation_color(citation["index"]))
+        print(f"{marker} {citation['source']}{page}{section}{worksheet}")
         for quote in citation.get("excerpts", []):
             print(f"    {quote[:240]}")
     if not result["citations"] and result["evidence"]:

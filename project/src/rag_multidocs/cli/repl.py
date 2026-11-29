@@ -21,6 +21,7 @@ from ..credentials import (
 from ..providers.discovery import DiscoveryError, discover_models
 from ..retrieval.profiles import recommended_policies
 from .asking import print_answer, print_trace, trace_summary
+from .color import color as _color, highlight, query_terms
 from ..providers import (
     chat_provider,
     embedding_provider,
@@ -57,10 +58,18 @@ HELP = """\
 /trace                        显示上次问答的诊断摘要
 /ingest auto <路径> [...]      自动识别文件，目录递归导入，含空格请加引号
 /ingest <source> <路径> [...]  指定 Connector 导入
-/docs                         文档列表
+/docs [<doc_id>]              文档列表；加 doc_id 查看详情
+/chunks list [--doc-id <id>]  列出 chunk（可 --page N）
+/chunks show <chunk_id>       查看单个 chunk 全文
+/last                         查看上次检索/问答的命中
+/open <n>                     查看第 n 条命中的来源详情
+/cite <n>                     裁剪第 n 条命中的 PDF 页面对应区域
+/history                      显示命令历史
 /stats                        索引统计
+/doctor [--full] [--json]     诊断配置、依赖服务与索引
 /connectors                   连接器列表
 /models                       模型 provider 列表
+/models test [embedding|chat] 真实调用验证 provider（可 --provider X）
 /model                        打开 chat/embedding 交互选择菜单
 /model <chat|embedding> <provider> [模型名] [--dim N]
                               直接设置模型并写入 config.json；
@@ -70,19 +79,12 @@ HELP = """\
 /keys unset <provider>        删除已保存的 Key
 /setup                        两步配置 chat/embedding 模型 + 填 Key
 /config                       查看当前配置（不显示 Key）
+/config show                  完整分组展示配置
+/config validate              校验配置合法性
+/config profiles [list|apply] 预设方案查看/切换
 /clear                        清屏
 /exit, /quit, /q              退出（Ctrl-D 也可以）
 """
-
-
-def _color(text: str, code: str) -> str:
-    if (
-        not sys.stdout.isatty()
-        or os.environ.get("NO_COLOR")
-        or os.environ.get("TERM") == "dumb"
-    ):
-        return text
-    return f"\033[{code}m{text}\033[0m"
 
 
 def _input_prompt(text: str, code: str) -> str:
@@ -97,18 +99,57 @@ def _input_prompt(text: str, code: str) -> str:
     return prompt
 
 
-def _print_hits(hits: list[dict], snippet_chars: int = 120) -> None:
+def _print_hits(
+    hits: list[dict],
+    snippet_chars: int = 120,
+    start_rank: int = 1,
+    highlight_terms=None,
+) -> None:
     if not hits:
         print("no hits")
         return
-    for rank, hit in enumerate(hits, start=1):
+    for rank, hit in enumerate(hits, start=start_rank):
         section = f"  §{hit['section_path']}" if hit.get("section_path") else ""
         print(
             f"[{rank}] {hit['score']:.4f}  {hit['source']}"
             f" p{hit.get('page', 0)}{section}"
         )
         snippet = (hit.get("text") or "").replace("\n", " ")
-        print(f"    {snippet[:snippet_chars]}")
+        snippet = highlight(snippet[:snippet_chars], highlight_terms)
+        print(f"    {snippet}")
+
+
+PAGE_SIZE = 10
+
+
+def _print_hits_paged(
+    hits: list[dict], page_size: int = PAGE_SIZE, highlight_terms=None
+) -> None:
+    """命中分页：交互式且超过一页时才翻页，否则一次性打印。
+
+    非交互（stdout 非 TTY，例如测试/管道）时保持原有的一次性输出，
+    不阻塞在 ``input`` 上。
+    """
+    if not sys.stdout.isatty() or len(hits) <= page_size:
+        _print_hits(hits, highlight_terms=highlight_terms)
+        return
+    total = len(hits)
+    shown = 0
+    for start in range(0, total, page_size):
+        end = min(start + page_size, total)
+        _print_hits(
+            hits[start:end], start_rank=start + 1, highlight_terms=highlight_terms
+        )
+        shown = end
+        if end < total:
+            print(f"—— 共 {total} 条，已显示 {shown} 条，回车看下一页（q 退出）——")
+            try:
+                reply = input().strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                return
+            if reply.lower() in ("q", "quit"):
+                return
 
 
 class Session:
@@ -120,6 +161,8 @@ class Session:
         self._runtime = None
         self._running = True
         self.last_trace = None
+        self._last_hits: list[dict] = []
+        self._last_query: str = ""
 
     # -- runtime ---------------------------------------------------------
     @property
@@ -218,7 +261,9 @@ class Session:
         if not hits:
             print("没有检索到相关依据。")
             return
-        _print_hits(hits)
+        self._last_query = query
+        self._last_hits = hits
+        _print_hits_paged(hits, highlight_terms=query_terms(query))
 
     def cmd_ask(self, args: list[str]) -> None:
         query = " ".join(args).strip()
@@ -257,13 +302,195 @@ class Session:
         except SystemExit:
             return
         options = {"mode": values.mode} if values.mode else {}
-        report = self.runtime.ingest.ingest(values.source, values.paths, options)
+
+        def _progress(index: int, total: int, source: str) -> None:
+            if total > 1:
+                print(f"[{index}/{total}] {source}", file=sys.stderr)
+
+        def _page_progress(event: dict) -> None:
+            if event.get("event") != "page_done":
+                return
+            page = event.get("page", 0)
+            total = event.get("total", 0)
+            mode = event.get("mode", "")
+            label = "OCR" if mode == "ocr" else (mode or "text")
+            if total:
+                print(f"    第 {page}/{total} 页（{label}）", file=sys.stderr)
+            else:
+                print(f"    第 {page} 页（{label}）", file=sys.stderr)
+
+        report = self.runtime.ingest.ingest(
+            values.source, values.paths, options,
+            progress=_progress, page_progress=_page_progress,
+        )
         print_ingest_report(report, self.runtime.backend)
 
     def cmd_docs(self, args: list[str]) -> None:
+        docs = self.runtime.index.list_docs()
+        if args:
+            self._show_doc(docs, args[0])
+            return
         from .app import print_documents
 
-        print_documents(self.runtime.index.list_docs())
+        print_documents(docs)
+
+    def _show_doc(self, docs: list[dict], doc_id: str) -> None:
+        for doc in docs:
+            if doc["doc_id"] == doc_id:
+                print(f"doc_id: {doc['doc_id']}")
+                print(f"source: {doc['source']}")
+                print(f"chunks: {doc['chunks']}")
+                print(f"pages:  {doc.get('pages', '-')}")
+                return
+        print(f"未找到文档: {doc_id}", file=sys.stderr)
+
+    def cmd_chunks(self, args: list[str]) -> None:
+        if not args:
+            print("用法: /chunks [list|show] ...", file=sys.stderr)
+            return
+        if args[0] == "list":
+            self._chunks_list(args[1:])
+        elif args[0] == "show":
+            self._chunks_show(args[1:])
+        else:
+            print("用法: /chunks [list|show] ...", file=sys.stderr)
+
+    def _chunks_list(self, args: list[str]) -> None:
+        doc_id = None
+        page = None
+        index = 0
+        while index < len(args):
+            item = args[index]
+            if item == "--doc-id" and index + 1 < len(args):
+                doc_id = args[index + 1]
+                index += 1
+            elif item == "--page" and index + 1 < len(args):
+                page = int(args[index + 1])
+                index += 1
+            index += 1
+        chunks = self.runtime.index.list_chunks(doc_id=doc_id, page=page)
+        if not chunks:
+            print("no chunks")
+            return
+        for chunk in chunks:
+            section = (
+                f" §{chunk.get('section_path')}"
+                if chunk.get("section_path")
+                else ""
+            )
+            snippet = (chunk.get("text") or "").replace("\n", " ")[:80]
+            print(
+                f"{chunk['id']}  p{chunk.get('page', 0)}"
+                f"  {chunk.get('content_type', 'text')}{section}"
+            )
+            print(f"    {snippet}")
+
+    def _chunks_show(self, args: list[str]) -> None:
+        if not args:
+            print("用法: /chunks show <chunk_id>", file=sys.stderr)
+            return
+        chunk = self.runtime.index.get_chunk(args[0])
+        if chunk is None:
+            print(f"[CHUNK_NOT_FOUND] 未找到 chunk: {args[0]}", file=sys.stderr)
+            return
+        for key in (
+            "id", "doc_id", "source", "index", "content_type",
+            "section_path", "page", "page_end", "bbox",
+        ):
+            value = chunk.get(key)
+            if value not in ("", None, 0):
+                print(f"{key}: {value}")
+        print("text:")
+        print(chunk.get("text", ""))
+
+    def cmd_last(self, args: list[str]) -> None:
+        if not self._last_hits:
+            print("还没有检索过，先 /search 或 /ask。", file=sys.stderr)
+            return
+        if self._last_query:
+            print(f"上次查询：{self._last_query}")
+        _print_hits_paged(
+            self._last_hits, highlight_terms=query_terms(self._last_query)
+        )
+
+    def cmd_history(self, args: list[str]) -> None:
+        if readline is None:
+            print("当前环境不支持 readline 历史。", file=sys.stderr)
+            return
+        length = readline.get_current_history_length()
+        if length <= 0:
+            print("没有历史。")
+            return
+        for index in range(1, length + 1):
+            print(f"{index:4}  {readline.get_history_item(index)}")
+
+    def cmd_open(self, args: list[str]) -> None:
+        if not args or not args[0].isdigit():
+            print("用法: /open <n>（n 为 /last 里的序号）", file=sys.stderr)
+            return
+        hits = self._last_hits
+        if not hits:
+            print("还没有检索过，先 /search 或 /ask。", file=sys.stderr)
+            return
+        index = int(args[0])
+        if not (1 <= index <= len(hits)):
+            print(f"序号超出范围：1~{len(hits)}", file=sys.stderr)
+            return
+        hit = hits[index - 1]
+        print(f"source:       {hit.get('source', '')}")
+        print(f"page:         {hit.get('page', 0)}")
+        if hit.get("section_path"):
+            print(f"section_path: {hit['section_path']}")
+        if hit.get("content_type"):
+            print(f"content_type: {hit['content_type']}")
+        if hit.get("bbox"):
+            print(f"bbox:         {hit['bbox']}")
+        snippet = (hit.get("text") or "").replace("\n", " ")[:200]
+        print(f"text:         {snippet}")
+
+    def cmd_cite(self, args: list[str]) -> None:
+        if not args or not args[0].isdigit():
+            print("用法: /cite <n>（n 为 /last 里的序号）", file=sys.stderr)
+            return
+        hits = self._last_hits
+        if not hits:
+            print("还没有检索过，先 /search 或 /ask。", file=sys.stderr)
+            return
+        index = int(args[0])
+        if not (1 <= index <= len(hits)):
+            print(f"序号超出范围：1~{len(hits)}", file=sys.stderr)
+            return
+        hit = hits[index - 1]
+        source = hit.get("source", "")
+        page = int(hit.get("page", 0) or 0)
+        bbox = hit.get("bbox", "")
+        if page < 1:
+            print(
+                f"[CITE_ERROR] 该命中没有页码，无法裁剪（source={source}）",
+                file=sys.stderr,
+            )
+            return
+        try:
+            from .cite import render_citation
+
+            output = render_citation(source, page, bbox=bbox or None)
+        except (ValueError, FileNotFoundError, RuntimeError) as exc:
+            print(f"[CITE_ERROR] {exc}", file=sys.stderr)
+            print(
+                "提示：如果 source 不是可直接定位的文件，请改用 "
+                "`rag-cli cite --source <完整路径> --page ... --bbox ...`",
+                file=sys.stderr,
+            )
+            return
+        print(str(output))
+
+    def cmd_doctor(self, args: list[str]) -> None:
+        from .doctor import render, run_checks
+
+        full = "--full" in args
+        json_out = "--json" in args
+        results = run_checks(self.settings, self.config_path, full=full)
+        print(render(results, json_output=json_out))
 
     def cmd_stats(self, args: list[str]) -> None:
         data = {**self.runtime.index.stats(), "backend": self.runtime.backend}
@@ -282,6 +509,9 @@ class Session:
             print(f"[{mark}] {info.name:24} plugin{suffix}")
 
     def cmd_models(self, args: list[str]) -> None:
+        if args and args[0] == "test":
+            self._models_test(args[1:])
+            return
         settings = self.settings
         for item in list_embedding_providers():
             name = item["name"]
@@ -300,6 +530,40 @@ class Session:
                 f"[{mark}] chat      {name:10} {item['default_model']}"
                 f"  key={key}"
             )
+
+    def _models_test(self, args: list[str]) -> None:
+        from .model_test import render, run_model_tests
+
+        kind = None
+        provider = ""
+        model = ""
+        base_url = ""
+        dim = 0
+        json_out = False
+        index = 0
+        while index < len(args):
+            item = args[index]
+            if item in ("embedding", "chat"):
+                kind = item
+            elif item == "--provider" and index + 1 < len(args):
+                provider = args[index + 1]
+                index += 1
+            elif item == "--model" and index + 1 < len(args):
+                model = args[index + 1]
+                index += 1
+            elif item == "--base-url" and index + 1 < len(args):
+                base_url = args[index + 1]
+                index += 1
+            elif item == "--dim" and index + 1 < len(args):
+                dim = int(args[index + 1])
+                index += 1
+            elif item == "--json":
+                json_out = True
+            index += 1
+
+        results = run_model_tests(self.settings, kind, provider, model, base_url, dim)
+        for result in results:
+            print(render(result, json_output=json_out))
 
     def _ask_line(self, prompt: str) -> str | None:
         try:
@@ -490,12 +754,20 @@ class Session:
                 self.settings.embed_backend = provider
                 self.settings.embed_model = model
                 self.settings.embed_dim = dim or 0
+                resolved_dim = dim or preset.default_dim
                 print(
                     f"embedding -> {provider}"
                     f" model={model or preset.default_model}"
-                    f" dim={dim or preset.default_dim}"
+                    f" dim={resolved_dim}"
                 )
-                print("注意：换 embedding 模型/维度后需要新的 Milvus 集合。")
+                if self.settings.index_backend == "milvus":
+                    print(
+                        f"将使用 Milvus 集合 {self.settings.milvus_collection}"
+                        f"（dim={resolved_dim}）；换模型/维度建议新集合 "
+                        f"{self.settings.milvus_collection}_d{resolved_dim}"
+                    )
+                else:
+                    print("当前 keyword 模式，暂不涉及 Milvus 集合。")
                 rebuild = True
         except ValueError as exc:
             print(f"[CONFIG_ERROR] {exc}", file=sys.stderr)
@@ -592,6 +864,20 @@ class Session:
             self.reload_settings(rebuild=True)
 
     def cmd_config(self, args: list[str]) -> None:
+        if args:
+            sub = args[0]
+            if sub == "show":
+                self._config_show(args[1:])
+            elif sub == "validate":
+                self._config_validate(args[1:])
+            elif sub == "profiles":
+                self._config_profiles(args[1:])
+            else:
+                print(
+                    f"未知 config 子命令: {sub}（show / validate / profiles）",
+                    file=sys.stderr,
+                )
+            return
         settings = self.settings
         print(f"config: {Path(self.config_path)}")
         paths = settings.resolved_connector_settings()
@@ -614,10 +900,69 @@ class Session:
             print("chat: 未启用（只检索）")
         print(f"credentials: {credentials_path(settings.credentials_file)}")
 
+    def _config_show(self, args: list[str]) -> None:
+        from .config_cmd import _SHOW_GROUPS, _format_value
+
+        if "--json" in args:
+            import json
+
+            print(json.dumps(self.settings.to_dict(), ensure_ascii=False, indent=2))
+            return
+        print(f"config: {self.config_path}")
+        for title, keys in _SHOW_GROUPS:
+            print(f"[{title}]")
+            for key in keys:
+                print(f"  {key}: {_format_value(getattr(self.settings, key))}")
+
+    def _config_validate(self, args: list[str]) -> None:
+        from .config_cmd import validate_settings
+
+        issues = validate_settings(self.settings)
+        if "--json" in args:
+            import json
+            from dataclasses import asdict
+
+            print(json.dumps([asdict(i) for i in issues], ensure_ascii=False, indent=2))
+            return
+        if not issues:
+            print("[PASS] 配置有效")
+            return
+        for issue in issues:
+            tag = "FAIL" if issue.level == "fail" else "WARN"
+            print(f"[{tag}] {issue.message}")
+            if issue.suggestion:
+                print(f"      建议: {issue.suggestion}")
+
+    def _config_profiles(self, args: list[str]) -> None:
+        from .config_cmd import PROFILES, _apply_profile
+
+        if not args or args[0] == "list":
+            for name, profile in PROFILES.items():
+                print(f"{name:8} {profile['description']}")
+            return
+        if args[0] == "apply" and len(args) >= 2:
+            name = args[1]
+            if name not in PROFILES:
+                print(
+                    f"[CONFIG_ERROR] 未知 profile: {name}"
+                    f"（可选: {', '.join(PROFILES)}）",
+                    file=sys.stderr,
+                )
+                return
+            _apply_profile(self.settings, name)
+            path = self.settings.save(self.config_path)
+            self.close()
+            print(f"已应用 profile {name}：{PROFILES[name]['description']}")
+            print(f"config -> {path}")
+            return
+        print("用法: /config profiles [list|apply <name>]", file=sys.stderr)
+
     # -- RAG ask ---------------------------------------------------------
     def do_ask(self, question: str) -> None:
         result = self.runtime.ask(self.settings, question)
         self.last_trace = trace_summary(result, self.settings.rag_policy)
+        self._last_query = question
+        self._last_hits = result.get("evidence", [])
         print_answer(result, _print_hits)
         if result["status"] == "retrieval_only":
             print("未配置聊天模型。输入 /model 选择模型，或继续仅检索。")
@@ -627,8 +972,8 @@ class Session:
             return "无需"
         source = source_of(env_name)
         if not source:
-            return "未设置"
-        return f"{mask(os.environ.get(env_name, ''))} ({source})"
+            return "不可用"
+        return f"可用 {mask(os.environ.get(env_name, ''))} ({source})"
 
 
 def _setup_readline(history_path: Path) -> None:

@@ -106,9 +106,12 @@ def test_cli_repl_use_shared_ingest_many(tmp_path, monkeypatch, capsys):
     seen = []
     implementation = IngestService.ingest_many
 
-    def observe(self, connector, paths, options=None):
+    def observe(self, connector, paths, options=None, progress=None, page_progress=None):
         seen.append((connector, list(paths)))
-        return implementation(self, connector, paths, options)
+        return implementation(
+            self, connector, paths, options,
+            progress=progress, page_progress=page_progress,
+        )
 
     monkeypatch.setattr(IngestService, "ingest_many", observe)
     monkeypatch.setenv("RAG_CONFIG", str(config))
