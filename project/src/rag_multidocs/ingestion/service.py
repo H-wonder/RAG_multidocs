@@ -337,10 +337,11 @@ class IngestService:
             if cached:
                 report.documents = cached
                 return report
+        load_kwargs = {"progress": page_progress} if page_progress is not None else {}
         result = self.registry.load(
             connector_name,
             ConnectorConfig(connector_name, path, options),
-            progress=page_progress,
+            **load_kwargs,
         )
         report.issues.extend(result.issues)
         for document in result.documents:
