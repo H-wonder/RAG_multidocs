@@ -279,3 +279,20 @@ def test_repl_pagination_paged(tmp_path, capsys, monkeypatch):
     assert "共 15 条" in out
     assert "看下一页" in out
     assert "doc14.txt" in out  # 翻到第二页能看到第 15 条
+
+
+def test_repl_search_highlights_query_terms(tmp_path, capsys, monkeypatch):
+    config = _config(tmp_path)
+    txt = tmp_path / "notes.txt"
+    txt.write_text("检索增强生成需要检索器。", encoding="utf-8")
+
+    session = Session(str(config))
+    session.dispatch(f"/ingest txt {txt}")
+    capsys.readouterr()
+
+    monkeypatch.setattr("sys.stdout.isatty", lambda: True)
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    monkeypatch.setenv("TERM", "xterm-256color")
+    session.dispatch("/search 检索器")
+    out = capsys.readouterr().out
+    assert "\033[1;33m检索器\033[0m" in out

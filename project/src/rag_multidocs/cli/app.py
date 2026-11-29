@@ -45,6 +45,7 @@ from ..providers import (
 from ..connectors.registry import ConnectorRegistry
 from ..retrieval import SearchService
 from .cite import cmd_cite
+from .color import highlight, query_terms
 from .config_cmd import cmd_config_profiles, cmd_config_show, cmd_config_validate
 from .doctor import cmd_doctor
 from .errors import classify_error
@@ -220,6 +221,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             print(f"[{index}/{total}] {source}", file=sys.stderr)
 
     def _page_progress(event: dict) -> None:
+        # docparse 逐页进度事件；只在 page_done 时刷一行
         if event.get("event") != "page_done":
             return
         page = event.get("page", 0)
@@ -272,7 +274,8 @@ def cmd_search(args: argparse.Namespace) -> int:
             f" p{hit.get('page', 0)}{section}"
         )
         snippet = (hit.get("text") or "").replace("\n", " ")
-        print(f"    {snippet[:120]}")
+        snippet = highlight(snippet[:120], query_terms(args.query))
+        print(f"    {snippet}")
     return 0
 
 

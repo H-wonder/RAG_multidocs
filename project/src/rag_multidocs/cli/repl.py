@@ -21,6 +21,7 @@ from ..credentials import (
 from ..providers.discovery import DiscoveryError, discover_models
 from ..retrieval.profiles import recommended_policies
 from .asking import print_answer, print_trace, trace_summary
+from .color import color as _color, highlight, query_terms
 from ..providers import (
     chat_provider,
     embedding_provider,
@@ -86,16 +87,6 @@ HELP = """\
 """
 
 
-def _color(text: str, code: str) -> str:
-    if (
-        not sys.stdout.isatty()
-        or os.environ.get("NO_COLOR")
-        or os.environ.get("TERM") == "dumb"
-    ):
-        return text
-    return f"\033[{code}m{text}\033[0m"
-
-
 def _input_prompt(text: str, code: str) -> str:
     """Colored prompt with readline non-printing markers.
 
@@ -112,6 +103,7 @@ def _print_hits(
     hits: list[dict],
     snippet_chars: int = 120,
     start_rank: int = 1,
+    highlight_terms=None,
 ) -> None:
     if not hits:
         print("no hits")
@@ -123,26 +115,31 @@ def _print_hits(
             f" p{hit.get('page', 0)}{section}"
         )
         snippet = (hit.get("text") or "").replace("\n", " ")
-        print(f"    {snippet[:snippet_chars]}")
+        snippet = highlight(snippet[:snippet_chars], highlight_terms)
+        print(f"    {snippet}")
 
 
 PAGE_SIZE = 10
 
 
-def _print_hits_paged(hits: list[dict], page_size: int = PAGE_SIZE) -> None:
+def _print_hits_paged(
+    hits: list[dict], page_size: int = PAGE_SIZE, highlight_terms=None
+) -> None:
     """命中分页：交互式且超过一页时才翻页，否则一次性打印。
 
     非交互（stdout 非 TTY，例如测试/管道）时保持原有的一次性输出，
     不阻塞在 ``input`` 上。
     """
     if not sys.stdout.isatty() or len(hits) <= page_size:
-        _print_hits(hits)
+        _print_hits(hits, highlight_terms=highlight_terms)
         return
     total = len(hits)
     shown = 0
     for start in range(0, total, page_size):
         end = min(start + page_size, total)
-        _print_hits(hits[start:end], start_rank=start + 1)
+        _print_hits(
+            hits[start:end], start_rank=start + 1, highlight_terms=highlight_terms
+        )
         shown = end
         if end < total:
             print(f"—— 共 {total} 条，已显示 {shown} 条，回车看下一页（q 退出）——")
@@ -266,7 +263,7 @@ class Session:
             return
         self._last_query = query
         self._last_hits = hits
-        _print_hits_paged(hits)
+        _print_hits_paged(hits, highlight_terms=query_terms(query))
 
     def cmd_ask(self, args: list[str]) -> None:
         query = " ".join(args).strip()
@@ -412,7 +409,9 @@ class Session:
             return
         if self._last_query:
             print(f"上次查询：{self._last_query}")
-        _print_hits_paged(self._last_hits)
+        _print_hits_paged(
+            self._last_hits, highlight_terms=query_terms(self._last_query)
+        )
 
     def cmd_history(self, args: list[str]) -> None:
         if readline is None:
