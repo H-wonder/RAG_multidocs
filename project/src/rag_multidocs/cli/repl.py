@@ -62,6 +62,7 @@ HELP = """\
 /chunks show <chunk_id>       查看单个 chunk 全文
 /last                         查看上次检索/问答的命中
 /open <n>                     查看第 n 条命中的来源详情
+/cite <n>                     裁剪第 n 条命中的 PDF 页面对应区域
 /history                      显示命令历史
 /stats                        索引统计
 /doctor [--full] [--json]     诊断配置、依赖服务与索引
@@ -394,6 +395,42 @@ class Session:
             print(f"bbox:         {hit['bbox']}")
         snippet = (hit.get("text") or "").replace("\n", " ")[:200]
         print(f"text:         {snippet}")
+
+    def cmd_cite(self, args: list[str]) -> None:
+        if not args or not args[0].isdigit():
+            print("用法: /cite <n>（n 为 /last 里的序号）", file=sys.stderr)
+            return
+        hits = self._last_hits
+        if not hits:
+            print("还没有检索过，先 /search 或 /ask。", file=sys.stderr)
+            return
+        index = int(args[0])
+        if not (1 <= index <= len(hits)):
+            print(f"序号超出范围：1~{len(hits)}", file=sys.stderr)
+            return
+        hit = hits[index - 1]
+        source = hit.get("source", "")
+        page = int(hit.get("page", 0) or 0)
+        bbox = hit.get("bbox", "")
+        if page < 1:
+            print(
+                f"[CITE_ERROR] 该命中没有页码，无法裁剪（source={source}）",
+                file=sys.stderr,
+            )
+            return
+        try:
+            from .cite import render_citation
+
+            output = render_citation(source, page, bbox=bbox or None)
+        except (ValueError, FileNotFoundError, RuntimeError) as exc:
+            print(f"[CITE_ERROR] {exc}", file=sys.stderr)
+            print(
+                "提示：如果 source 不是可直接定位的文件，请改用 "
+                "`rag-cli cite --source <完整路径> --page ... --bbox ...`",
+                file=sys.stderr,
+            )
+            return
+        print(str(output))
 
     def cmd_doctor(self, args: list[str]) -> None:
         from .doctor import render, run_checks

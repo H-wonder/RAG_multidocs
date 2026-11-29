@@ -44,6 +44,7 @@ from ..providers import (
 )
 from ..connectors.registry import ConnectorRegistry
 from ..retrieval import SearchService
+from .cite import cmd_cite
 from .config_cmd import cmd_config_profiles, cmd_config_show, cmd_config_validate
 from .doctor import cmd_doctor
 from .errors import classify_error
@@ -893,6 +894,14 @@ def build_parser() -> argparse.ArgumentParser:
     chunks_show.add_argument("--json", action="store_true")
     add_config(chunks_show)
     chunks_show.set_defaults(func=cmd_chunks_show)
+
+    cite = sub.add_parser("cite", help="把 PDF 页面的 bbox 区域裁剪成 PNG")
+    cite.add_argument("--source", required=True, help="PDF 文件路径")
+    cite.add_argument("--page", type=int, required=True, help="页码（1 起）")
+    cite.add_argument("--bbox", help="x0,y0,x1,y1（0..1000 归一化坐标）")
+    cite.add_argument("--out", help="输出 PNG 路径（默认临时目录）")
+    cite.add_argument("--open", action="store_true", help="生成后用系统默认程序打开")
+    cite.set_defaults(func=cmd_cite)
 
     connectors = sub.add_parser("connectors", help="Connector 列表与启停")
     connectors_sub = connectors.add_subparsers(dest="connectors_command", required=True)
