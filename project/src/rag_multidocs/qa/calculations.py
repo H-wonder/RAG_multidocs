@@ -135,7 +135,7 @@ def binary_expression(question, evidence):
     if not re.search(r'计算|求.+(?:结果|和|差|积|商)', question):
         return None
     units = r'(?:万元|元|kg|千克|米|箱|件|台|张|个|天|小时|%|％)'
-    pattern = r'(-?\d+(?:\.\d+)?)\s*(' + units + r')?\s*(加上|加|\+|减去|减|-|乘以|乘|×|\*|除以|÷|/)\s*(-?\d+(?:\.\d+)?)\s*(' + units + ')?'
+    pattern = r'(-?\d+(?:\.\d+)?)\s*(' + units + r')?\s*(加上|加|\+|减去|减|-|乘以|乘|×|\*|除以|÷|/)\s*(-?\d+(?:\.\d+)?)\s*(' + units + r')?'
     matches = list(re.finditer(pattern, question))
     if len(matches) != 1:
         return None
@@ -145,7 +145,7 @@ def binary_expression(question, evidence):
         found = []
         for i, hit in enumerate(evidence, 1):
             for line in hit['text'].splitlines():
-                for match in re.finditer(r'(?<![\d.])(-?\d+(?:\.\d+)?)\s*(' + units + ')?(?![\d.])', line):
+                for match in re.finditer(r'(?<![\d.])(-?\d+(?:\.\d+)?)\s*(' + units + r')?(?![\d.])', line):
                     value, unit = match.groups()
                     if Decimal(value) == Decimal(number) and (not specified or specified == unit):
                         found.append({'value': value, 'unit': unit or 'scalar', 'citation_id': i,
