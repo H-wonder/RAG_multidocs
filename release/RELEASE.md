@@ -11,7 +11,7 @@
   - CI：仓库包含 unit（离线）和 Milvus integration 两个 job；最近一次已核对的 `main` 成功 run 为 `46280485936`（`3cf3cd0`）：<https://github.com/H-wonder/RAG_multidocs/actions/runs/46280485936>。发布提交会触发同一工作流。
 - 交付物名称、环境要求与运行命令：
   - 交付物：`release/rag_multidocs-0.2.0.zip`。
-  - 内容：`project/` 源码/插件/测试/样例/文档，根目录 `README.md` 与 `分工说明.pdf`。
+  - 内容：`project/` 源码/插件/测试/样例/文档，根目录 `README.md` 与 `仓库和分工说明.pdf`。
   - 环境：Python 3.11；可选 Milvus 2.5+、docparse 环境与 Ollama。
   - 运行：解压后进入 `project/`，执行 `pip install -e ".[dev,milvus,embed]"`，按 README 配置后运行 `rag-cli --config config.json`。
   - 本发行 ZIP 是源码/可运行目录快照，不含 `.git`；课程最终 ZIP 如需完整 Git 历史，应另行保留真实 `.git`。

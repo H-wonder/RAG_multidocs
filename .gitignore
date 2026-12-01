@@ -63,3 +63,6 @@ model_cache/
 /project/dist/
 /project/build/
 /checkpoint-*/
+
+# Root-level docs are not part of the published tree
+/docs/
