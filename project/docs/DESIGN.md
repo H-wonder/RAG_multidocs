@@ -1,6 +1,6 @@
 # RAG Multidocs 系统设计
 
-本系统面向需要查询多格式本地资料的教师、学生与项目组成员。用户导入文件后，通过统一入口获得相关原文、自然语言回答和可追溯来源。最终B候选已由用户多轮人工验收后选定；本文描述实际实现，核心开发结束，不把剩余局限写成待执行开发计划。正式发行仍需团队Review、CI和制品核验。
+本系统面向需要查询多格式本地资料的教师、学生与项目组成员。用户导入文件后，通过统一入口获得相关原文、自然语言回答和可追溯来源。当前发布版本为 `0.2.0`（标签 `v0.2.0`）；本文描述实际实现，已知局限和未验证范围保留，不写成待执行开发计划。发布记录见 `release/RELEASE.md`。
 
 ## 1 项目概述与需求
 
@@ -10,28 +10,12 @@
 
 任务书要求一个完整核心场景、至少一种公开扩展机制和独立扩展、正常及边界/失败/扩展测试、真实协作和可追溯发布。双插件是本项目已有工程成果，不意味着课程要求两套复杂扩展框架。任务书不要求SQLite版本Catalog、审核平台、登录、多租户、热加载或Agent，本项目不因答辩而额外增加这些机制。
 
-责任边界为：RAG Core及多模态负责人维护公开服务和解析扩展；CLI同学维护交互、参数及展示；实际独立扩展贡献归属、Review、CI与发行由团队确认。历史提交及当前差异不自动证明个人归属，README保留待成员填写的真实贡献与审查记录。
+责任边界为：RAG Core及多模态负责人维护公开服务和解析扩展；CLI同学维护交互、参数及展示。成员姓名、分工和提交记录见根 README 与根目录《仓库和分工说明.pdf》；Review 与 Release 以仓库记录为准。
 
 ## 2 总体架构
 
-```mermaid
-flowchart TD
-  User[CLI REPL 用户输入] --> Core[RAGCore]
-  Core --> Connector[Connector Registry]
-  Connector --> Contract[公开 Document 与 ConnectorResult]
-  Contract --> Parse[多格式解析及既有OCR]
-  Parse --> Chunk[结构化 Chunk 和来源元数据]
-  Chunk --> Embed[Embedding Provider]
-  Embed --> Store[Milvus dense BM25]
-  Core --> Retrieve[策略检索与上下文]
-  Store --> Retrieve
-  Retrieve --> Rank[Reranker Registry]
-  Rank --> Evidence[实际模型上下文]
-  Evidence --> Answer[自然语言 或确定性表格计算]
-  Answer --> Chat[Ollama 或远程API]
-  Chat --> Output[回答 引用 警告 Trace]
-  Answer --> Output
-```
+
+![总体架构](assets/architecture.png)
 
 核心只通过公开契约与扩展协作。Connector把输入转为Document，切块与入库由宿主完成；Reranker只排序既有候选ID，不能改原文。Embedding和Chat保持Provider边界，Milvus负责向量与文本索引持久化；CLI依赖RAGCore/Runtime，不需要耦合解析器或重排进程内部。
 
@@ -70,26 +54,8 @@ Reranker默认spawn进程，超时可回收。可信Lightweight只有宿主批�
 
 ## 5 关键流程与错误分支
 
-```mermaid
-flowchart TD
-  Start[输入文件或问题] --> Kind{导入还是问答}
-  Kind -->|导入| Route[auto后缀或明确Connector]
-  Route --> Parsed{解析得到有效Document}
-  Parsed -->|否| Issue[逐文件Issue 保留已有数据]
-  Parsed -->|是| Write[指纹 切块 Embedding 更新Milvus]
-  Kind -->|问答| Scope[明确来源或普通全范围检索]
-  Scope --> Recall[混合召回 可选改写重排]
-  Recall --> Has{有有效上下文}
-  Has -->|否| Missing[资料不足 或检索故障警告]
-  Has -->|是| Exact{可靠单元格或已有计算}
-  Exact -->|是| Direct[提取或Decimal结果与引用]
-  Exact -->|否| Gen[一次自然语言模型调用]
-  Gen --> Fail{Provider成功}
-  Fail -->|否| Error[generation_failed 保留证据]
-  Fail -->|是| Cite[真实引用编号与来源]
-  Direct --> End[显示结果 来源 警告 Trace]
-  Cite --> End
-```
+
+![关键流程与错误分支](assets/workflow.png)
 
 导入支持单文件、多路径与递归目录。相同来源和处理签名可命中缓存返回unchanged；内容变化沿用稳定身份更新，先准备Embedding/新记录再清旧余块，普通异常尝试恢复旧文档。多文件不是一个事务，部分失败不能清空整库。首次解析或更新失败均应向用户反馈具体文件和Issue。
 
@@ -113,7 +79,7 @@ Stable默认沿用混合召回、无重排及现有邻近补足；Lightweight增
 
 候选与上下文数量、证据Token和模型窗口各有上限。常规Stable/Quality通常24候选、4块/2000证据token，摘要可6块/3000；Experimental事实/解释/综合通常12/24/48候选及2/4/6块。排序分数是阶段信号，不是事实正确率；未校准低分不再直接删除已排序证据。具体资源以实际Trace为准。
 
-测试覆盖正常文本、结构单元格/数值、坏文件/编码/缺依赖、禁用和抛错插件、Reranker输出契约、超时释放以及Core/CLI接线。用户JSONL专项取得1 passed in 0.16s，并反馈全新JSONL真实导入问答完成；没有取得的三题逐题日志不编造。现有CI包含离线测试/静态检查及Milvus集成，但最新候选尚未运行远程CI，制品构建与发布仍待团队。
+测试覆盖正常文本、结构单元格/数值、坏文件/编码/缺依赖、禁用和抛错插件、Reranker输出契约、超时释放以及Core/CLI接线。用户JSONL专项取得1 passed in 0.16s，并反馈全新JSONL真实导入问答完成；没有取得的三题逐题日志不编造。当前 CI 包含离线测试/静态检查及 Milvus 集成；`v0.2.0` 对应的 main run `46600764908` 已通过，发行 ZIP 和 SHA-256 见 `release/RELEASE.md`。
 
 用户真实验收中，Ollama Quality为6通过/1部分/1失败；DeepSeek Quality两轮21/22完整通过；Experimental全新语料11通过/1部分/0失败，额外4题单独为2通过/1部分/1失败。本地混合库与远程授权隔离库不同，不能做严格单变量模型对比或宣称总体准确率。来源识别/长文整体预算和方法精度问题明确保留，不用answered掩盖。
 
@@ -127,4 +93,4 @@ Stable默认沿用混合召回、无重排及现有邻近补足；Lightweight增
 
 剩余局限包括长文细粒度召回、整体属性覆盖、偶发跨文档漏引、模型混实体或无依据内容，以及OCR复杂视觉关系。answered不代表完整语义验证。项目不实现通用权限/多租户、任意图理解、复杂数学、插件市场、热加载或多轮Agent。
 
-最终工程保持源码与B快照一致，文档/历史整理独立进行。任务书的真人贡献及Review、最终Commit/Tag、CI真实成功、可运行制品、完整Git历史ZIP和新目录解压运行仍由团队核实完成；本轮只准备提交，不擅自commit/push/发布。详细接口、插件协议、验收和追踪矩阵分别见同目录文档。
+当前工程已按 `0.2.0` 发布，源码、连接器、重排器、测试和设计文档保持一致。课程最终 ZIP、成员 Review、完整 `.git` 和发行物以 `release/RELEASE.md` 及仓库发布页为准；详细接口、插件协议、验收和追踪矩阵分别见同目录文档。
