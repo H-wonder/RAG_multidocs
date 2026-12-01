@@ -1,6 +1,7 @@
 # RAG Multidocs 产品目录
 
-完整项目介绍、环境安装、架构、四种策略、贡献与AI核验见[仓库README](../README.md)。本目录包含Python包、独立插件、测试和课程设计文档，不改变现有目录和入口。
+当前版本 `0.2.0`（标签 `v0.2.0`）。完整项目介绍、环境安装、架构、四种策略、成员分工与发布记录见[仓库 README](../README.md)。
+本目录包含 Python 包、独立 Connector/Reranker 插件、测试和课程设计文档；不改变现有目录和入口。
 
 ## 从本目录启动
 
@@ -22,4 +23,5 @@ PYTHONPATH=src python -m rag_multidocs --config config.json repl
 4. [DESIGN](docs/DESIGN.md) / [DOCX](docs/DESIGN.docx)：设计取舍、数据和流程。
 5. [最终验收](docs/testing/FINAL_ACCEPTANCE.md) / [提交准备](docs/testing/DELIVERY_PREPARATION.md)。
 
-源码使用MIT许可，外部解析器与模型的许可独立，见[第三方声明](THIRD_PARTY.md)。正式Commit、Tag、Review、CI及制品结果由团队完成，不能以本目录可运行宣称发布完成。
+源码使用 MIT 许可，外部解析器与模型的许可独立，见[第三方声明](THIRD_PARTY.md)。
+当前发布信息见[release/RELEASE.md](../release/RELEASE.md)；正式标签、CI 和制品以仓库发布页为准。

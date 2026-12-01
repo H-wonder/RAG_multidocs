@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rag-multidocs"
-version = "0.1.0"
+version = "0.2.0"
 description = "Plugin-based multimodal document ingestion and retrieval"
 requires-python = ">=3.10"
 dependencies = []

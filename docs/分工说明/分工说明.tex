@@ -1,0 +1,156 @@
+\documentclass[UTF8,a4paper,12pt,fontset=none]{ctexart}
+
+\usepackage{geometry}
+\geometry{left=2.1cm,right=2.1cm,top=2.2cm,bottom=2.2cm}
+\setlength{\headheight}{15pt}
+\usepackage{fontspec}
+\setCJKmainfont{Noto Serif CJK SC}
+\setCJKsansfont{Noto Sans CJK SC}
+\setCJKmonofont{Noto Sans Mono CJK SC}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{fancyhdr}
+\usepackage{enumitem}
+\usepackage{lastpage}
+
+\hypersetup{colorlinks=true,linkcolor=blue!45!black,urlcolor=blue!45!black}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{RAG Multidocs 项目分工说明}
+\fancyhead[R]{\thepage/\pageref{LastPage}}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\newcommand{\blank}[1]{\underline{\hspace{#1}}}
+\newcommand{\member}[1]{\textbf{#1}}
+
+\title{\textbf{RAG Multidocs 项目分工说明}}
+\author{}
+\date{2026 年 12 月}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{empty}
+
+\begin{center}
+\begin{tabular}{>{\bfseries}p{2.8cm}p{9.5cm}}
+项目名称 & RAG Multidocs——插件化多模态文档接入与检索 \\
+课程名称 & 开源软件生态与开发技术 \\
+\end{tabular}
+\end{center}
+
+\vspace{0.6cm}
+
+\begin{center}
+\begin{tabular}{>{\bfseries}p{1.8cm}p{3.2cm}p{3.2cm}p{5.2cm}}
+\toprule
+成员 & 姓名 & 学号 & 项目角色 \\
+\midrule
+A & 霍建杰 & 2024302111405 & 项目负责人；核心架构与基础 RAG \\
+B & 李翔天 & 2024302111430 & 多模态 Connector、RAG Core 与检索增强 \\
+C & 张梓昂 & 2024302111189 & CLI、REPL 与交互体验 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\vspace{0.5cm}
+\noindent\small
+说明：本文依据仓库 Git 提交记录、PR 合并记录和现有工程文档整理。姓名、学号按成员提供信息填写；本文不替代真实审查。
+
+\section{分工依据与范围}
+
+本文的提交范围截至 \texttt{3cf3cd0}（2026-11-29），原始参考基线为
+\texttt{f38a46d}。分工依据包括：
+
+\begin{enumerate}[leftmargin=1.6em]
+  \item Git 非合并提交的作者、日期、提交说明和变更文件；
+  \item PR \#1--\#5 的合并记录；
+  \item 仓库内已有的设计、验收、交付和历史文档；
+  \item 当前源码目录、插件目录、测试目录和文档目录的实际内容。
+\end{enumerate}
+
+需要说明的是：Git 记录只能证明某次提交由某个 Git 身份完成，不等同于人工 Review
+或成员个人能力的完整证明。本文不把自动生成内容、测试数量或代码行数直接等同于个人贡献。
+提交统计中包含文档、资源整理、测试和第三方组件说明，行数只用于辅助说明工作量，不作为质量评价。
+
+\section{成员职责总览}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{1.3cm}
+                  >{\raggedright\arraybackslash}p{3.2cm}
+                  >{\raggedright\arraybackslash}p{8.8cm}}
+\toprule
+成员 & 主要职责 & 具体工作 \\
+\midrule
+\endfirsthead
+\toprule
+成员 & 主要职责 & 具体工作 \\
+\midrule
+\endhead
+\member{A} & 项目负责人；核心架构、基础 RAG 与集成
+& 负责项目骨架、统一 Document/Chunk 模型、Connector 契约与注册表、TXT/Markdown/PDF/HTML 接入、Milvus 混合检索与关键词回退、Provider 与检索增强问答、CLI/REPL 初始实现、环境与测试基础设施、样例集、文档与包结构重构；负责合并与最终集成。 \\
+\addlinespace
+\member{B} & 多模态 Connector、RAG Core 与检索增强
+& 负责多模态 Connector（Excel、Word、Image、JSONL 等）、插件化 RAG Core、统一服务与运行管理、结构化解析、检索控制、查询改写、重排、证据接地、评估指标、离线 CI 依赖隔离及交付文档。 \\
+\addlinespace
+\member{C} & CLI、REPL、配置诊断与交互体验
+& 负责 doctor、models test、config 诊断、模型/Key 可用性提示、CLI 与 REPL 模块拆分、导入进度与 Ctrl-C 取消、交互命令、错误恢复、docs/chunks 浏览、cite 截图、分页与 shell 补全、终端高亮及对应测试。 \\
+\addlinespace
+共同 & 联调、验收与交付
+& 需求边界、接口评审、真实 REPL/Milvus/模型验收、文档同步、最终 Review、CI 和发行物确认。 \\
+\bottomrule
+\end{longtable}
+
+\section{按模块分工}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{3.4cm}
+                  >{\raggedright\arraybackslash}p{7.6cm}
+                  >{\raggedright\arraybackslash}p{2.2cm}}
+\toprule
+模块/能力 & 主要工作 & 主要负责 \\
+\midrule
+\endfirsthead
+\toprule
+模块/能力 & 主要工作 & 主要负责 \\
+\midrule
+\endhead
+项目骨架与资源 & 仓库初始化、课程资源整理、项目目录、README、LICENSE、CI 初始配置 & A \\
+统一模型与插件契约 & Document/Chunk、ConnectorConfig/Result/Issue、Registry、manifest/adapter 加载与错误归一化 & A，B 扩展 \\
+基础 Connector & TXT、Markdown、PDF/docparse、HTML 插件；PDF 子进程、IR 映射与错误处理 & A \\
+多模态 Connector & Excel、Word、Image、JSONL；结构化表格/Office/图片接入与 Worker & B \\
+切块与结构化数据 & 文本/Markdown/IR 切块、表格块、章节路径、页码与 bbox 元数据、结构化解析 & A 初始，B 扩展 \\
+索引与检索 & Keyword BM25 回退、Milvus dense+BM25、集合 schema、检索控制、候选融合 & A 初始，B 扩展 \\
+查询改写与重排 & query rewrite、secondary retrieval、lightweight/crossencoder reranker、候选重排 & B \\
+问答与证据 & ChatModel、证据 prompt、引用输出、token 预算、grounding、表格/数值证据、拒答 & A 初始，B 扩展 \\
+CLI 与 REPL & 子命令、交互式 REPL、模型选择、Key 管理、导入进度、错误恢复、分页、补全、高亮 & A 初始，C 主线 \\
+引用与文档浏览 & docs show、chunks 浏览、cite 截图、来源页码/bbox 展示 & C \\
+模型诊断 & doctor、models test、config 校验、provider/model 动态发现 & A 初始，C 扩展 \\
+测试与 CI & 单元/契约/集成测试、Mock 解析器、Milvus CI、离线依赖隔离 & A 初始，B/C 补充 \\
+文档与交付 & 设计文档、使用说明、接口/插件协议、验收报告、历史归档、Release 准备 & A 初始，B/C 整理 \\
+\bottomrule
+\end{longtable}
+
+\section{合并记录}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{1.8cm}
+                  >{\raggedright\arraybackslash}p{3.5cm}
+                  >{\raggedright\arraybackslash}p{8.0cm}}
+\toprule
+Merge Commit & PR/分支 & 内容 \\
+\midrule
+\endfirsthead
+\toprule
+Merge Commit & PR/分支 & 内容 \\
+\midrule
+\endhead
+\texttt{d7c7892} & PR \#1 & 交互式 REPL 与本地 API Key 管理（A） \\
+\texttt{cafb9a4} & PR \#2 & 插件化 PDF/Markdown/HTML Connector（A） \\
+\texttt{bbefbbc} & PR \#3 & 多模态文档接入、插件化 RAG 架构及工程交付（B） \\
+\texttt{e227d96} & PR \#4 & feat/ux：C 的 CLI/REPL 交互主线 \\
+\texttt{3cf3cd0} & PR \#5 & fix(cli)：ingest 逐页进度参数修复（C） \\
+\bottomrule
+\end{longtable}
+
+\end{document}
