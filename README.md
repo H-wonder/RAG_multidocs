@@ -160,8 +160,8 @@ project/rerankers/<name>/adapter.py
 | 成员 | 姓名/学号 | 主要工作 | 主要提交 |
 | --- | --- | --- | --- |
 | A | 霍建杰 / 2024302111405 | 项目负责人；核心架构、基础 RAG、Connector、Milvus、Provider、CLI 初始实现、文档与集成 | 见 [仓库和分工说明](仓库和分工说明.pdf) |
-| B | 李翔天 / 2024302111430 | 多模态 Connector、RAG Core、结构化解析、检索/重写/重排、grounding、评估、CI 隔离 | `9cd8751`、`efdfdf6` |
-| C | 张梓昂 / 2024302111189 | CLI/REPL、doctor、models test、config、导入进度、cite 截图、分页、补全、终端高亮 | `2ddcecf` 等 feat/ux 提交 |
+| B | 李翔天 / 2024302111430 | 多模态 Connector、RAG Core、结构化解析、检索/重写/重排、grounding、评估、CI 隔离 | 见 [仓库和分工说明](仓库和分工说明.pdf) |
+| C | 张梓昂 / 2024302111189 | CLI/REPL、doctor、models test、config、导入进度、cite 截图、分页、补全、终端高亮 | 见 [仓库和分工说明](仓库和分工说明.pdf) |
 
 PR #1–#5 的合并记录和 Review/核验填写区见 [仓库和分工说明](仓库和分工说明.pdf)。AI 辅助代码、测试和文档均需成员本地验证；不以 AI 文本代替真实 Review。
 
