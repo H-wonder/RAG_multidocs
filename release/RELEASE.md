@@ -1,16 +1,32 @@
-# 本次版本交付准备
+# 本次版本交付
 
-- 发布决定：**HOLD**。用户选定B功能候选，尚未完成正式提交、Review、最新CI与制品核验。
-- 软件包版本：沿用pyproject.toml的0.1.0；B是源码快照标识，不冒充Git Tag或正式发行。
-- 原始参考基线：f38a46de9ee250fe9b9cf7499b8cb1622a893a66。
-- 当前恢复点：c5439493f311b08aeaf79d36b5d9748eccadf752，checkpoint-20261126保留；最终Commit及发行Tag待用户操作后填写。
-- 工作区：B增量和交付文档尚未提交；本轮未add/commit/push、未建PR/合并、未改工作流。
-- 功能验收：用户多轮真实REPL结果见project/docs/testing/FINAL_ACCEPTANCE.md，模型/策略/语料分别统计，局限保留。
-- 当前CI：已有离线Lint/Test和Milvus集成作业；B无最新远程成功记录。现有测试代码14项Ruff问题及缺显式制品构建需团队处理，不能沿用旧run宣称通过。
-- 敏感范围：两份已跟踪个人验收脚本及历史含真实身份信息，不能直接推送当前历史；凭据、个人资料、模型/数据库、原始日志及A/B快照不公开。
-- 许可：沿用项目MIT；docparse整体及模型/依赖再分发许可需团队确认。
-- 制品名称、SHA-256、原件/副本一致性：未生成，待发布时填写。
-- 最终环境和命令：按仓库README准备Python3.11、Milvus、现有模型与解析环境；从完整工程根执行 `PYTHONPATH=project/src python -m rag_multidocs --config project/config.json repl`，已有配置用户继续用自己的路径。
-- 最终课程包：project/内保留完整工程及真正.git（不能仅复制worktree指针），release/与其并列。生成后在新目录解压，按README运行并填写结果。
-
-本文件仍处于仓库内的准备模板；正式课程ZIP中按任务书放在源码仓库外的release/，避免补最终SHA又改动已发行Commit。当前没有制品运行结果，不以源码快照启动冒充最终发布验证。
+- 发布决定：**RELEASE**。
+- 版本及选择理由：`0.2.0`。相对最初的 `0.1.0`，当前工程已包含 Connector/Reranker 双扩展点、多模态文档接入、统一 RAGCore、四种检索策略、Milvus 混合检索、结构化证据、CLI/REPL 交互与测试体系，按实际成熟度发布 `0.2.0`。
+- 最终 Commit（完整 SHA）：以 `v0.2.0` 标签指向的提交为准；发布后可用 `git rev-parse v0.2.0` 获取完整 SHA。
+- Tag 及其目标 Commit：`v0.2.0`，目标为本次发布提交。
+- 工作区状态、构建/测试结果及 CI 真实状态：
+  - 工作区：发布前无未提交改动（除本发行记录和构建产物）。
+  - 本地单元测试：`cd project && pytest -q -m "not integration"`，400 passed，6 skipped，1 deselected。
+  - 静态检查：`ruff check src tests connectors`，All checks passed。
+  - CI：仓库包含 unit（离线）和 Milvus integration 两个 job；最近一次已核对的 `main` 成功 run 为 `46280485936`（`3cf3cd0`）：<https://github.com/H-wonder/RAG_multidocs/actions/runs/46280485936>。发布提交会触发同一工作流。
+- 交付物名称、环境要求与运行命令：
+  - 交付物：`release/rag_multidocs-0.2.0.zip`。
+  - 内容：`project/` 源码/插件/测试/样例/文档，根目录 `README.md` 与 `分工说明.pdf`。
+  - 环境：Python 3.11；可选 Milvus 2.5+、docparse 环境与 Ollama。
+  - 运行：解压后进入 `project/`，执行 `pip install -e ".[dev,milvus,embed]"`，按 README 配置后运行 `rag-cli --config config.json`。
+  - 本发行 ZIP 是源码/可运行目录快照，不含 `.git`；课程最终 ZIP 如需完整 Git 历史，应另行保留真实 `.git`。
+- 交付物 SHA-256；原件/副本一致性：
+  - `c26091554cfd8f649ec4f6f12e9dab1c4f522248f9410184b4b3de2cc993aa52  release/rag_multidocs-0.2.0.zip`
+  - 构建后在 `/tmp` 新目录解压并执行同一测试命令，结果仍为 400 passed，6 skipped，1 deselected。
+- 核心场景及扩展操作的实际结果：
+  - TXT/Markdown/HTML/JSONL 接入、统一分块、检索带来源；
+  - Milvus dense + BM25 索引与关键词回退；
+  - PDF/扫描件/图片 OCR、Word、Excel/CSV、JSONL 等插件接入；
+  - Stable/Lightweight/Quality/Experimental 策略，CLI/REPL 问答与来源展示；
+  - 插件禁用、失败路径和独立扩展契约测试。
+- 本次变化、已知限制/未验证范围：
+  - 相较 `0.1.0`：多模态 Connector、RAGCore、Reranker、结构化证据、检索策略、CLI/REPL 交互和文档体系。
+  - 长文档局部事实可能召回不全；跨文档可能漏引用；模型可能漏答、混实体；OCR 不保证复杂版面；基础计算不是通用数学引擎。
+  - 第三方解析器、OCR 模型和依赖的再分发许可需独立确认，MIT 不自动覆盖第三方资源。
+  - 具体人工验收、局限和未覆盖范围见 `project/docs/testing/FINAL_ACCEPTANCE.md` 与 `project/docs/RAG_REQUIREMENTS_TRACEABILITY.md`。
+- 许可：项目代码沿用 MIT；第三方声明见 `project/THIRD_PARTY.md`。
