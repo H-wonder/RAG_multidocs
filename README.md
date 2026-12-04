@@ -178,5 +178,6 @@ PR #1–#5 的合并记录和 Review/核验填写区见 [仓库和分工说明](
 - [使用说明](project/docs/USAGE.md)
 - [Core API](project/docs/RAG_CORE_API.md) / [插件协议](project/docs/RAG_PLUGIN_CONTRACTS.md)
 - [系统设计](project/docs/DESIGN.md) / [设计 DOCX](project/docs/DESIGN.docx)
+- [验收演示手册](project/docs/验收演示手册.md)
 - [最终验收](project/docs/testing/FINAL_ACCEPTANCE.md) / [任务书追踪](project/docs/RAG_REQUIREMENTS_TRACEABILITY.md)
 - [环境搭建](已有资源/文档/07-环境搭建与依赖.md)
